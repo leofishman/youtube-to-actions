@@ -1,5 +1,12 @@
 # yt2action 🎬 → 📋
 
+[![Rust edition 2024](https://img.shields.io/badge/Rust-edition%202024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Fabric patterns](https://img.shields.io/badge/AI-Fabric%20patterns-lightgrey)](https://github.com/danielmiessler/Fabric)
+![Obsidian notes](https://img.shields.io/badge/notes-Obsidian-7C3AED?logo=obsidian&logoColor=white)
+![Super Productivity tasks](https://img.shields.io/badge/tasks-Super%20Productivity-lightgrey)
+![Status: background](https://img.shields.io/badge/status-background-lightgrey)
+![License: not set](https://img.shields.io/badge/license-not%20set-lightgrey)
+
 Watch a **private YouTube playlist**, process new videos with AI, and automatically create:
 
 - 📝 **Notes in Obsidian vault** — For a Default list, AI chooses the best folder (Learn/, Ideas/, Resources/, Health/, Things/) based on video content. Includes rich metadata: publish date, views, likes, comments, and high-resolution video poster.
