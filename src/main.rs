@@ -285,15 +285,20 @@ async fn cmd_run(
         };
 
         // Filter videos: if force, ignore state; otherwise skip processed
-        let to_process: Vec<_> = if force {
-            videos.iter().take(limit - total_processed).collect()
+        let mut to_process: Vec<types::Video> = if force {
+            videos.iter().take(limit - total_processed).cloned().collect()
         } else {
             videos
                 .iter()
                 .filter(|v| !state.is_processed(&v.id))
                 .take(limit - total_processed)
+                .cloned()
                 .collect()
         };
+        // Invidious playlists carry no publish date: ask for it, only for these.
+        for v in &mut to_process {
+            yt.fill_published(v).await;
+        }
 
         if to_process.is_empty() {
             log::info!("No new videos in playlist {}. Continuing...", playlist_id);

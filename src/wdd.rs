@@ -22,6 +22,9 @@ pub fn capture_text(p: &ProcessedVideo) -> String {
             text.push_str(&format!("- {}\n", security::strip_html(kp)));
         }
     }
+    if p.video.published_at.len() >= 10 {
+        text.push_str(&format!("\nPublished: {}", &p.video.published_at[..10]));
+    }
     text.push_str(&format!(
         "\nSuggested: {}\nhttps://youtube.com/watch?v={}",
         p.classification.suggested_action, p.video.id

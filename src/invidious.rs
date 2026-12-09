@@ -83,6 +83,19 @@ impl InvidiousClient {
         Ok(videos)
     }
 
+    /// Publish date of a video as RFC 3339 (`/api/v1/videos/:id`, field
+    /// `published`, Unix seconds). Goes through the companion to YouTube.
+    pub async fn published_at(&self, video_id: &str) -> Result<String> {
+        let url = format!("{}/api/v1/videos/{video_id}?fields=published", self.base_url);
+        let resp = self.client.get(&url).send().await.context("Invidious request failed")?;
+        let status = resp.status();
+        let body: Value = resp.json().await.context("Invidious: response is not JSON")?;
+        if !status.is_success() {
+            anyhow::bail!("Invidious error {status}: {}", error_text(&body));
+        }
+        unix_to_rfc3339(body["published"].as_i64()).context("no published field")
+    }
+
     /// Returns the new item's `indexId`.
     pub async fn add_to_playlist(&self, playlist_id: &str, video_id: &str) -> Result<String> {
         let resp = self
@@ -121,6 +134,10 @@ impl InvidiousClient {
         log::info!("Removed playlist item {item_id}");
         Ok(())
     }
+}
+
+fn unix_to_rfc3339(secs: Option<i64>) -> Option<String> {
+    chrono::DateTime::from_timestamp(secs?, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 
 fn error_text(body: &Value) -> String {
@@ -227,6 +244,14 @@ mod tests {
         assert!(reqs[0].starts_with("GET /api/v1/auth/playlists/IVPL1?index=0 "));
         assert!(reqs[1].starts_with("GET /api/v1/auth/playlists/IVPL1?index=100 "));
         assert!(reqs[0].to_lowercase().contains("authorization: bearer tok\r\n"));
+    }
+
+    #[tokio::test]
+    async fn publish_date_comes_from_the_video_endpoint() {
+        let (base, h) = serve(vec![(200, json!({"published":1733702400}).to_string())]).await;
+        let d = InvidiousClient::new(&base, "t").published_at("abc").await.unwrap();
+        assert_eq!(d, "2024-12-09T00:00:00Z");
+        assert!(h.await.unwrap()[0].starts_with("GET /api/v1/videos/abc?fields=published "));
     }
 
     #[tokio::test]

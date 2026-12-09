@@ -46,6 +46,20 @@ impl PlaylistSource {
         }
     }
 
+    /// Fills `published_at` when the playlist did not bring it. A failure
+    /// only logs: a missing date must not stop the video.
+    pub async fn fill_published(&self, v: &mut Video) {
+        if !v.published_at.is_empty() {
+            return;
+        }
+        if let Self::Invidious(c) = self {
+            match c.published_at(&v.id).await {
+                Ok(d) => v.published_at = d,
+                Err(e) => log::warn!("No publish date for {}: {e}", v.id),
+            }
+        }
+    }
+
     /// YouTube needs only the item ID; Invidious needs the playlist too.
     pub async fn remove_from_playlist(&self, playlist_id: &str, item_id: &str) -> Result<()> {
         match self {
