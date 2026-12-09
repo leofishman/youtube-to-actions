@@ -38,7 +38,7 @@ fn origin_line(p: &ProcessedVideo) -> String {
         line.push_str(&format!(" de {}", security::strip_html(&p.video.channel)));
     }
     if p.video.published_at.len() >= 10 {
-        line.push_str(&format!(", {}", &p.video.published_at[..10]));
+        line.push_str(&format!(", publicado el {}", &p.video.published_at[..10]));
     }
     line.push('.');
     line
@@ -128,8 +128,8 @@ mod tests {
         p.video.title = "Eat the frog".into();
         p.video.channel = "Martell".into();
         p.video.published_at = "2026-12-01T10:00:00Z".into();
-        assert_eq!(origin_line(&p), "Origen: video «Eat the frog» de Martell, 2026-12-01.");
-        assert!(capture_text(&p).contains("\n\nOrigen: video «Eat the frog» de Martell, 2026-12-01.\n\n"));
+        assert_eq!(origin_line(&p), "Origen: video «Eat the frog» de Martell, publicado el 2026-12-01.");
+        assert!(capture_text(&p).contains("\n\nOrigen: video «Eat the frog» de Martell, publicado el 2026-12-01.\n\n"));
         p.video.published_at.clear();
         assert_eq!(origin_line(&p), "Origen: video «Eat the frog» de Martell.");
     }
