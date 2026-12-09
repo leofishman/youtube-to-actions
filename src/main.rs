@@ -1,10 +1,12 @@
 mod config;
 mod downloader;
+mod mcp;
 mod obsidian;
 mod processor;
 mod security;
 mod sp_api;
 mod types;
+mod wdd;
 mod youtube;
 
 use anyhow::Context;
@@ -109,6 +111,12 @@ enum Commands {
         #[command(subcommand)]
         subcommand: StateSubcommands,
     },
+    /// Serve yt2action as an MCP server over stdio (read-only tools: summarize a video, list the playlist)
+    Mcp {
+        /// Path to config file, passed on to every tool call
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -169,6 +177,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::SyncPatterns { force } => cmd_sync_patterns(force).await,
         Commands::State { subcommand } => cmd_state(subcommand).await,
+        Commands::Mcp { config } => mcp::serve(config).await,
     }
 }
 
@@ -191,6 +200,7 @@ async fn cmd_run(
             _ => log::warn!("Super Productivity not running. Tasks will be skipped."),
         }
     }
+    let mut wdd_client = connect_wdd(&cfg, dry_run).await;
 
     // Authenticate with YouTube
     let creds_path = cfg
@@ -474,6 +484,8 @@ async fn cmd_run(
                         }
                     }
 
+                    capture_in_wdd(&mut wdd_client, &processed, dry_run).await;
+
                     // Create SP task (optional)
                     let sp_enabled = playlist_sp_enabled.unwrap_or(cfg.output.sp_enabled);
                     let project_id_raw = playlist_project_id
@@ -555,10 +567,54 @@ async fn cmd_run(
         );
     }
 
+    if let Some(c) = wdd_client {
+        c.close().await;
+    }
+
     // --- FINAL REPORT ---
     print_report(&results, &cfg, start_time.elapsed(), dry_run);
 
     Ok(())
+}
+
+/// Opens the connection to wdd if `wdd_mcp_command` is set. A failure is
+/// logged and skips wdd for this run; notes and tasks still go ahead.
+async fn connect_wdd(cfg: &Config, dry_run: bool) -> Option<wdd::WddClient> {
+    let command = cfg
+        .output
+        .wdd_mcp_command
+        .as_ref()
+        .filter(|c| !c.is_empty())?;
+    if dry_run {
+        log::info!("willdodone: [Simulado] captures would go through {command:?}");
+        return None;
+    }
+    match wdd::WddClient::connect(command, cfg.output.wdd_mcp_cwd.as_deref()).await {
+        Ok(c) => {
+            log::info!("willdodone MCP: connected");
+            Some(c)
+        }
+        Err(e) => {
+            log::warn!("willdodone MCP unavailable, captures will be skipped: {e:#}");
+            None
+        }
+    }
+}
+
+async fn capture_in_wdd(
+    client: &mut Option<wdd::WddClient>,
+    processed: &types::ProcessedVideo,
+    dry_run: bool,
+) {
+    if dry_run {
+        return;
+    }
+    if let Some(c) = client.as_mut() {
+        match c.capture(processed).await {
+            Ok(msg) => log::info!("  ✅ willdodone: {msg}"),
+            Err(e) => log::error!("  ❌ willdodone capture failed: {e:#}"),
+        }
+    }
 }
 
 fn error_result(video: &types::Video, e: &anyhow::Error) -> ProcessResult {
@@ -796,7 +852,7 @@ playlist_id = "YOUR_PLAYLIST_ID"
 
 [processing]
 # LLM base URL (OpenAI-compatible)
-# Para llama.cpp: http://192.168.1.150:8080
+# Para llama.cpp: http://127.0.0.1:8080
 # Para OpenAI: https://api.openai.com/v1
 llm_base_url = "http://localhost:11434"
 llm_model = "llama3.2"
@@ -820,7 +876,7 @@ llm_model = "llama3.2"
 # de salida; sin {out} la transcripción se lee de stdout. Sin esto, esos videos dan error.
 # Servicio faster-whisper compatible con OpenAI. Si tu servicio de ASR pide credencial, no la
 # pongas en este archivo: leela de un archivo o variable fuera del repo. Alternativa: whisper.cpp, ver README.
-# asr_command = 'curl -sS -m 3600 -F file=@{audio} -F model=whisper-1 -F language=es -F response_format=text http://192.168.1.150:8091/v1/audio/transcriptions'
+# asr_command = 'curl -sS -m 3600 -F file=@{audio} -F model=whisper-1 -F language=es -F response_format=text http://127.0.0.1:8091/v1/audio/transcriptions'
 # Tope diario de ejecuciones de yt-dlp (audio de respaldo y --download-video juntos)
 # max_downloads_per_day = 5
 # Cookies del navegador para yt-dlp (solo en ese respaldo; úsalo si YouTube pide "Sign in")
@@ -1117,6 +1173,12 @@ async fn cmd_process(
             .await
             .context("No se pudo crear la nota; el video no se marcó como procesado")?;
             let note_path = note_path.map(|p| p.to_string_lossy().to_string());
+
+            let mut wdd_client = connect_wdd(&cfg, dry_run).await;
+            capture_in_wdd(&mut wdd_client, &processed, dry_run).await;
+            if let Some(c) = wdd_client {
+                c.close().await;
+            }
 
             // Print report
             println!("══════════════════════════════════════════════════════");
