@@ -6,7 +6,9 @@ mod processor;
 mod security;
 mod sp_api;
 mod types;
+mod source;
 mod wdd;
+mod invidious;
 mod youtube;
 
 use anyhow::Context;
@@ -14,6 +16,7 @@ use clap::{Parser, Subcommand};
 use config::Config;
 use std::path::PathBuf;
 use types::ProcessResult;
+use source::PlaylistSource;
 use youtube::YoutubeClient;
 
 #[derive(Parser)]
@@ -202,17 +205,7 @@ async fn cmd_run(
     }
     let mut wdd_client = connect_wdd(&cfg, dry_run).await;
 
-    // Authenticate with YouTube
-    let creds_path = cfg
-        .youtube
-        .credentials_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("credentials.json"));
-
-    log::info!("Authenticating with Google...");
-    let yt = YoutubeClient::authenticate(&creds_path).await?;
-    log::info!("YouTube: authenticated.");
+    let yt = PlaylistSource::connect(&cfg).await?;
 
     // Fetch playlist
     log::info!("Fetching playlist {}...", cfg.youtube.playlist_id);
@@ -451,7 +444,7 @@ async fn cmd_run(
                         yt.add_to_playlist(processed_pl, &video.id)
                             .await
                             .context("Could not add to processed playlist")?;
-                        yt.remove_from_playlist(&video.playlist_item_id)
+                        yt.remove_from_playlist(&playlist_id, &video.playlist_item_id)
                             .await
                             .context(
                                 "Added to processed playlist but could not remove from source",
@@ -739,14 +732,7 @@ fn action_emoji(action: &types::SuggestedAction) -> Option<&'static str> {
 async fn cmd_list(config_path: Option<PathBuf>) -> anyhow::Result<()> {
     let cfg = load_config(config_path)?;
 
-    let creds_path = cfg
-        .youtube
-        .credentials_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("credentials.json"));
-
-    let yt = YoutubeClient::authenticate(&creds_path).await?;
+    let yt = PlaylistSource::connect(&cfg).await?;
     let videos = yt.get_playlist_videos(&cfg.youtube.playlist_id).await?;
 
     println!("Playlist: {}", cfg.youtube.playlist_id);
@@ -986,16 +972,7 @@ async fn cmd_process(
         let pos = resolved_id.parse::<usize>().unwrap();
 
         // Authenticate with YouTube (only required for playlist pos resolution)
-        let creds_path = cfg
-            .youtube
-            .credentials_path
-            .as_ref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("credentials.json"));
-
-        log::info!("Authenticating with Google OAuth (required for playlist pos)...");
-        let yt = YoutubeClient::authenticate(&creds_path).await?;
-        log::info!("YouTube: authenticated.");
+        let yt = PlaylistSource::connect(&cfg).await?;
 
         log::info!(
             "Fetching playlist {} to resolve position...",

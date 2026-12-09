@@ -384,6 +384,22 @@ Register it with an MCP client, for example Claude Code:
 
 Add `"--config", "/path/to/config.toml"` to `args` to pick another config; it is passed on to every call.
 
+## Invidious instead of Google
+
+yt2action can read the playlists from an [Invidious](https://invidious.io) account instead of a Google one: no Google Cloud project, no OAuth consent screen, no tokens that expire every 7 days. Add an `[invidious]` section and that is the source for `run`, `list` and `process <position>`; without it, yt2action uses Google OAuth as before.
+
+```toml
+[invidious]
+base_url = "http://127.0.0.1:3000"
+token_file = "~/.config/yt2action/invidious-token"   # or set YT2ACTION_INVIDIOUS_TOKEN
+```
+
+1. Create the playlists in the Invidious account (their IDs start with `IV`) and use those IDs in `[[youtube.playlists]]` and `processed_playlist_id`.
+2. Generate an API token in the account at `/authorize_token` with the scopes `GET:playlists*`, `POST:playlists*` and `DELETE:playlists*`. Store it in the file or the variable, never in `config.toml`.
+3. `yt2action list` checks that the token works.
+
+What changes with Invidious: a playlist video carries no description, publish date or statistics, so notes show only title, channel and length. Transcripts and audio still come from YouTube through `ytt` and `yt-dlp`. Tested against a mock of the API read from the Invidious source; **not yet verified against a live instance**, including the exact Bearer encoding of the token.
+
 ## willdodone inbox
 
 willdodone (wdd) can receive every processed video as a draft in its inbox. yt2action starts wdd's MCP server and calls its `wdd_item_capture` tool: the item title is `[📺] <video title>`, the notes carry the summary, key points, suggested action and link. The idempotency key is `yt2action:<video id>`, so reprocessing a video updates the same item instead of creating another.
@@ -396,7 +412,7 @@ wdd_mcp_command = ["ddev", "drush", "mcp:server", "yt2action"]
 wdd_mcp_cwd = "~/Projects/willdodone"
 ```
 
-The wdd user needs the `agent` role. wdd treats MCP captures as untrusted: they are born `draft` and never choose a project or a date, which fits text that comes from a video. If wdd cannot be reached, the run logs a warning and goes on with notes and tasks. `run` connects once per run; `process` (without `--stdout`) once per video; `--dry-run` only logs.
+The wdd user needs the `agent` role and, so that captures land in a person's inbox, its "Works for" field (`wdd_works_for`) set to that person; without it they stay in the agent's own inbox. wdd treats MCP captures as untrusted: they are born `draft` and never choose a project or a date, which fits text that comes from a video. If wdd cannot be reached, the run logs a warning and goes on with notes and tasks. `run` connects once per run; `process` (without `--stdout`) once per video; `--dry-run` only logs.
 
 ## Project Structure
 
@@ -405,6 +421,8 @@ src/
 ├── main.rs         → CLI (clap), orchestration, report, state management
 ├── config.rs       → TOML config loader
 ├── types.rs        → Video, ProcessedVideo, Classification, ProcessResult
+├── source.rs       → Picks the playlist source: Invidious or YouTube
+├── invidious.rs    → Invidious API client (token, no Google account)
 ├── youtube.rs      → YouTube Data API v3 + OAuth2 + playlist management
 ├── downloader.rs   → Transcript (ytt) and Video (yt-dlp) manager
 ├── processor.rs    → LLM client (OpenAI-compatible) + Fabric pattern support

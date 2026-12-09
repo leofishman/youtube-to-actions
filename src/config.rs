@@ -10,6 +10,18 @@ pub struct Config {
     pub output: OutputConfig,
     #[serde(default)]
     pub storage: StorageConfig,
+    /// Invidious as the playlist source, instead of Google OAuth
+    #[serde(default)]
+    pub invidious: Option<InvidiousConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvidiousConfig {
+    /// Base URL of the Invidious instance, e.g. http://127.0.0.1:3000
+    pub base_url: String,
+    /// File holding the API token (scopes GET/POST/DELETE:playlists*).
+    /// YT2ACTION_INVIDIOUS_TOKEN takes precedence. Never put the token here.
+    pub token_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
