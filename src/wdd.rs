@@ -12,8 +12,9 @@ use serde_json::json;
 /// The capture text: first line is the item title, the rest its notes.
 pub fn capture_text(p: &ProcessedVideo) -> String {
     let mut text = format!(
-        "[📺] {}\n\n{}",
+        "[📺] {}\n\n{}\n\n{}",
         security::strip_html(&p.video.title),
+        origin_line(p),
         security::strip_html(&p.summary)
     );
     if !p.key_points.is_empty() {
@@ -22,14 +23,25 @@ pub fn capture_text(p: &ProcessedVideo) -> String {
             text.push_str(&format!("- {}\n", security::strip_html(kp)));
         }
     }
-    if p.video.published_at.len() >= 10 {
-        text.push_str(&format!("\nPublished: {}", &p.video.published_at[..10]));
-    }
     text.push_str(&format!(
         "\nSuggested: {}\nhttps://youtube.com/watch?v={}",
         p.classification.suggested_action, p.video.id
     ));
     text
+}
+
+/// Context for someone who sees only this item: which video, whose, and
+/// when it was published (the note's `published` frontmatter).
+fn origin_line(p: &ProcessedVideo) -> String {
+    let mut line = format!("Origen: video «{}»", security::strip_html(&p.video.title));
+    if !p.video.channel.is_empty() {
+        line.push_str(&format!(" de {}", security::strip_html(&p.video.channel)));
+    }
+    if p.video.published_at.len() >= 10 {
+        line.push_str(&format!(", {}", &p.video.published_at[..10]));
+    }
+    line.push('.');
+    line
 }
 
 /// One key per video: reprocessing the same video updates the same wdd item.
@@ -108,5 +120,17 @@ mod tests {
         assert!(t.contains("- one"));
         assert!(t.ends_with("https://youtube.com/watch?v=abc"));
         assert_eq!(capture_key("abc"), "yt2action:abc");
+    }
+
+    #[test]
+    fn origin_names_video_channel_and_publish_date() {
+        let mut p = video();
+        p.video.title = "Eat the frog".into();
+        p.video.channel = "Martell".into();
+        p.video.published_at = "2026-12-01T10:00:00Z".into();
+        assert_eq!(origin_line(&p), "Origen: video «Eat the frog» de Martell, 2026-12-01.");
+        assert!(capture_text(&p).contains("\n\nOrigen: video «Eat the frog» de Martell, 2026-12-01.\n\n"));
+        p.video.published_at.clear();
+        assert_eq!(origin_line(&p), "Origen: video «Eat the frog» de Martell.");
     }
 }
