@@ -73,6 +73,9 @@ enum Commands {
         /// Path to config file
         #[arg(short, long)]
         config: Option<PathBuf>,
+        /// Every playlist of the YouTube account, not only the configured ones
+        #[arg(long)]
+        all: bool,
     },
     /// Test YouTube OAuth connection
     Auth {
@@ -164,7 +167,7 @@ async fn main() -> anyhow::Result<()> {
         } => cmd_run(config, limit, force, patterns, download_video, dry_run).await,
         Commands::Init { output } => cmd_init(output),
         Commands::List { config } => cmd_list(config).await,
-        Commands::ImportInvidious { config } => cmd_import_invidious(config).await,
+        Commands::ImportInvidious { config, all } => cmd_import_invidious(config, all).await,
         Commands::Auth { credentials } => cmd_auth(credentials).await,
         Commands::Health => cmd_health().await,
         Commands::Process {
@@ -743,7 +746,7 @@ fn action_emoji(action: &types::SuggestedAction) -> Option<&'static str> {
     }
 }
 
-async fn cmd_import_invidious(config_path: Option<PathBuf>) -> anyhow::Result<()> {
+async fn cmd_import_invidious(config_path: Option<PathBuf>, all: bool) -> anyhow::Result<()> {
     let cfg = load_config(config_path)?;
     let iv_cfg = cfg.invidious.as_ref().context("No [invidious] section in the config")?;
     let iv = invidious::InvidiousClient::new(
@@ -754,10 +757,15 @@ async fn cmd_import_invidious(config_path: Option<PathBuf>) -> anyhow::Result<()
         .unwrap_or_else(|| PathBuf::from("credentials.json"));
     let yt = YoutubeClient::authenticate(&creds).await?;
 
-    let mut ids: Vec<String> = cfg.youtube.playlists.iter().map(|p| p.id.clone()).collect();
-    if ids.is_empty() {
-        ids.push(cfg.youtube.playlist_id.clone());
-    }
+    let ids: Vec<String> = if all {
+        yt.my_playlists().await?.into_iter().map(|(id, _)| id).collect()
+    } else {
+        let mut ids: Vec<String> = cfg.youtube.playlists.iter().map(|p| p.id.clone()).collect();
+        if ids.is_empty() {
+            ids.push(cfg.youtube.playlist_id.clone());
+        }
+        ids
+    };
     let existing = iv.list_playlists().await?;
     for yt_id in ids {
         if yt_id.starts_with("IV") {
