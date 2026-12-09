@@ -7,7 +7,7 @@
 ![Status: background](https://img.shields.io/badge/status-background-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Watch a **private YouTube playlist**, process new videos with AI, and automatically create:
+Watch **private playlists**, on YouTube or in your own [Invidious](#invidious-instead-of-google) account (no Google account needed), process new videos with AI, and automatically create:
 
 - 📝 **Notes in Obsidian vault** — For a Default list, AI chooses the best folder (Learn/, Ideas/, Resources/, Health/, Things/) based on video content. Includes rich metadata: publish date, views, likes, comments, and high-resolution video poster.
   You can customize for each list, which obsidian folder will be used to create the notes, which fabric pattern will be used to process the videos, and whether the videos should be moved to a second playlist after processing.
@@ -21,6 +21,7 @@ Built with [Hermes 🦋](https://github.com/NousResearch/hermes-agent) as person
 
 ## Features
 
+- 🔓 **No Google account needed** — read playlists and transcripts from an [Invidious](#invidious-instead-of-google) instance; Google OAuth stays as the alternative.
 - 📂 **Multiple Playlists** — monitor multiple playlists simultaneously, each with its own processing rules, target folder, or SP project.
 - 🧠 **AI classification** — analyzes title + description + transcript + [fabric patterns](https://github.com/danielmiessler/Fabric/) to categorize each video
 - 📁 **Smart folder routing** — AI picks the Obsidian folder, with case-insensitive fallback
@@ -30,10 +31,14 @@ Built with [Hermes 🦋](https://github.com/NousResearch/hermes-agent) as person
 - 📋 **Final report** — detailed summary of what was processed and where it was saved
 - 🔄 **Playlist cleanup** — optionally move processed videos to a second playlist
 - 🏷️ **Auto-tagging** — relevant keywords extracted from the content
-- 📥 **Flexible Downloads** — fetches transcripts via `ytt` and optionally downloads the video via `yt-dlp` (disabled by default to avoid heavy downloads). --WIP
+- 📥 **Flexible Downloads** — fetches transcripts from Invidious when configured, else via `ytt` and optionally downloads the video via `yt-dlp` (disabled by default to avoid heavy downloads). --WIP
 - 💾 **State tracking** — only processes new videos (use `--force` to reprocess)
 
 ## Quick Start
+
+With Invidious (no Google account), see [Invidious instead of Google](#invidious-instead-of-google): `yt2action init`, add the `[invidious]` section and the `IV…` playlist IDs, then `yt2action list` and `yt2action run`.
+
+With Google OAuth:
 
 ```bash
 # 1. Place credentials.json in the project root
@@ -66,6 +71,7 @@ sudo cp target/release/yt2action /usr/local/bin/
 
 | What                          | Why                                                                    | How                                                                                                                             |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Invidious account** (or Google, below) | Playlists and transcripts without a Google account | See [Invidious instead of Google](#invidious-instead-of-google) |
 | **Google Cloud project**      | OAuth 2.0 access to your private YouTube playlists                     | [Google Cloud Console](https://console.cloud.google.com) → APIs & Services → Credentials → Create OAuth client ID (Desktop App) |
 | **`credentials.json`**        | OAuth client secret — place in project root                            | Downloaded during OAuth client creation above                                                                                   |
 | **YouTube Data API v3**       | Must be enabled for your project                                       | [Enable here](https://console.cloud.google.com/apis/library/youtube.googleapis.com)                                             |
@@ -104,6 +110,7 @@ Commands:
   auth           Authenticate with Google OAuth (opens browser)
   run            Full pipeline: fetch playlist → process → create tasks/notes
   list           List videos in playlist (without processing)
+  import-invidious  Copy YouTube playlists into the Invidious account (--all: every playlist)
   init           Create default config file at ~/.config/yt2action/
   health         Test SP API connection
   process        Process one video by id, URL or playlist position (--stdout writes nothing)
@@ -329,14 +336,15 @@ You add video to private playlist 📥
         ▼ (via cron or manual)
 yt2action run
         │
-       ├── YouTube Data API v3 → fetch playlist (OAuth2)
-       ├── ytt → fetch transcript (saves to local transcript.txt)
+       ├── Invidious API (token) or YouTube Data API v3 (OAuth2) → fetch playlist
+       ├── Invidious companion, else ytt → fetch transcript (local transcript.txt)
        ├── yt-dlp → optionally download video (local storage)
        ├── Phase 1: AI classification → category + folder + tags
         │     (or via Fabric pattern if --pattern is set)
         └── Actions:
             ├── 📝 Obsidian: note in AI-chosen folder (slugified filename)
             ├── ✅ Optional: SP task
+            ├── 📥 Optional: wdd inbox item, opening with "Origen: video «…» de <channel>, publicado el <date>"
             └── 🔄 Optional: move to processed playlist
 ```
 
@@ -403,7 +411,7 @@ What changes with Invidious: a playlist video carries no description or statisti
 
 ## willdodone inbox
 
-willdodone (wdd) can receive every processed video as a draft in its inbox. yt2action starts wdd's MCP server and calls its `wdd_item_capture` tool: the item title is `[📺] <video title>`, the notes carry the summary, key points, suggested action and link. The idempotency key is `yt2action:<video id>`, so reprocessing a video updates the same item instead of creating another.
+willdodone (wdd) can receive every processed video as a draft in its inbox. yt2action starts wdd's MCP server and calls its `wdd_item_capture` tool: the item title is `[📺] <video title>`, the notes carry the summary, key points, suggested action and link. The item opens with an origin line, `Origen: video «<title>» de <channel>, publicado el <date>`, so someone who sees only the item knows which video it comes from and when it was published (the note's `published` date). The idempotency key is `yt2action:<video id>`, so reprocessing a video updates the same item instead of creating another.
 
 ```toml
 [output]
