@@ -96,6 +96,34 @@ impl InvidiousClient {
         unix_to_rfc3339(body["published"].as_i64()).context("no published field")
     }
 
+    /// The account's playlists as (title, playlistId).
+    pub async fn list_playlists(&self) -> Result<Vec<(String, String)>> {
+        let resp = self.client.get(self.url("playlists")).bearer_auth(&self.token).send().await
+            .context("Invidious request failed")?;
+        let status = resp.status();
+        let body: Value = resp.json().await.context("Invidious: response is not JSON")?;
+        if !status.is_success() {
+            anyhow::bail!("Invidious error {status}: {}", error_text(&body));
+        }
+        Ok(body.as_array().into_iter().flatten()
+            .map(|p| (p["title"].as_str().unwrap_or_default().to_string(),
+                      p["playlistId"].as_str().unwrap_or_default().to_string()))
+            .collect())
+    }
+
+    /// Creates a private playlist and returns its ID.
+    pub async fn create_playlist(&self, title: &str) -> Result<String> {
+        let resp = self.client.post(self.url("playlists")).bearer_auth(&self.token)
+            .json(&serde_json::json!({ "title": title, "privacy": "private" }))
+            .send().await.context("Invidious: create playlist failed")?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            anyhow::bail!("Invidious create failed {status}: {}", error_text(&body));
+        }
+        body["playlistId"].as_str().map(str::to_string).context("no playlistId returned")
+    }
+
     /// Returns the new item's `indexId`.
     pub async fn add_to_playlist(&self, playlist_id: &str, video_id: &str) -> Result<String> {
         let resp = self

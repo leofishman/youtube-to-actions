@@ -66,6 +66,14 @@ enum Commands {
         #[arg(short, long)]
         config: Option<PathBuf>,
     },
+    /// Copy the configured YouTube playlists into the Invidious account of
+    /// `[invidious]`. Re-runnable: reuses playlists by title, skips videos
+    /// already there. Prints the new IDs to put in the config.
+    ImportInvidious {
+        /// Path to config file
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+    },
     /// Test YouTube OAuth connection
     Auth {
         /// Path to credentials.json
@@ -156,6 +164,7 @@ async fn main() -> anyhow::Result<()> {
         } => cmd_run(config, limit, force, patterns, download_video, dry_run).await,
         Commands::Init { output } => cmd_init(output),
         Commands::List { config } => cmd_list(config).await,
+        Commands::ImportInvidious { config } => cmd_import_invidious(config).await,
         Commands::Auth { credentials } => cmd_auth(credentials).await,
         Commands::Health => cmd_health().await,
         Commands::Process {
@@ -732,6 +741,54 @@ fn action_emoji(action: &types::SuggestedAction) -> Option<&'static str> {
         types::SuggestedAction::SaveForLater => Some("💾  Sugerencia: Guardar para después"),
         types::SuggestedAction::Archive => Some("📦  Sugerencia: Archivar (referencia)"),
     }
+}
+
+async fn cmd_import_invidious(config_path: Option<PathBuf>) -> anyhow::Result<()> {
+    let cfg = load_config(config_path)?;
+    let iv_cfg = cfg.invidious.as_ref().context("No [invidious] section in the config")?;
+    let iv = invidious::InvidiousClient::new(
+        &iv_cfg.base_url,
+        &invidious::InvidiousClient::load_token(iv_cfg.token_file.as_deref())?,
+    );
+    let creds = cfg.youtube.credentials_path.as_ref().map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("credentials.json"));
+    let yt = YoutubeClient::authenticate(&creds).await?;
+
+    let mut ids: Vec<String> = cfg.youtube.playlists.iter().map(|p| p.id.clone()).collect();
+    if ids.is_empty() {
+        ids.push(cfg.youtube.playlist_id.clone());
+    }
+    let existing = iv.list_playlists().await?;
+    for yt_id in ids {
+        if yt_id.starts_with("IV") {
+            println!("{yt_id}: already an Invidious playlist, skipped");
+            continue;
+        }
+        let title = yt.playlist_title(&yt_id).await?;
+        let iv_id = match existing.iter().find(|(t, _)| *t == title) {
+            Some((_, id)) => id.clone(),
+            None => iv.create_playlist(&title).await?,
+        };
+        let have: std::collections::HashSet<String> =
+            iv.get_playlist_videos(&iv_id).await?.into_iter().map(|v| v.id).collect();
+        let videos = yt.get_playlist_videos(&yt_id).await?;
+        let (mut added, mut failed) = (0, 0);
+        for v in videos.iter().filter(|v| !have.contains(&v.id)) {
+            match iv.add_to_playlist(&iv_id, &v.id).await {
+                Ok(_) => added += 1,
+                Err(e) => {
+                    failed += 1;
+                    log::warn!("{}: {} not added: {e}", title, v.id);
+                }
+            }
+        }
+        println!(
+            "{yt_id} -> {iv_id}  # {title}: {} on YouTube, {added} added, {} already there, {failed} failed",
+            videos.len(),
+            have.len()
+        );
+    }
+    Ok(())
 }
 
 async fn cmd_list(config_path: Option<PathBuf>) -> anyhow::Result<()> {

@@ -397,6 +397,7 @@ token_file = "~/.config/yt2action/invidious-token"   # or set YT2ACTION_INVIDIOU
 1. Create the playlists in the Invidious account (their IDs start with `IV`) and use those IDs in `[[youtube.playlists]]` and `processed_playlist_id`.
 2. Generate an API token in the account at `/authorize_token` with the scopes `GET:playlists*`, `POST:playlists*` and `DELETE:playlists*`. Store it in the file or the variable, never in `config.toml`.
 3. `yt2action list` checks that the token works.
+4. `yt2action import-invidious` copies the configured YouTube playlists into the Invidious account (it still uses Google OAuth once, to read them). It reuses playlists by title and skips videos already there, so it can run again; it prints the new `IV…` IDs to put in the config.
 
 What changes with Invidious: a playlist video carries no description, publish date or statistics, so notes show only title, channel and length. Transcripts and audio still come from YouTube through `ytt` and `yt-dlp`. Verified on 2026-12-09 against a live Invidious 2.20261114.0: listing, adding and removing work, with the token JSON sent as-is in `Authorization: Bearer`.
 

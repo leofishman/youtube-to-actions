@@ -129,6 +129,15 @@ impl YoutubeClient {
         Ok(videos)
     }
 
+    /// Title of a playlist (the ID if YouTube gives none).
+    pub async fn playlist_title(&self, playlist_id: &str) -> Result<String> {
+        let token = self.get_token().await?;
+        let url = format!("https://www.googleapis.com/youtube/v3/playlists?part=snippet&id={playlist_id}");
+        let resp = self.client.get(&url).bearer_auth(&token).send().await
+            .context("YouTube API request failed")?.json::<Value>().await?;
+        Ok(resp["items"][0]["snippet"]["title"].as_str().unwrap_or(playlist_id).to_string())
+    }
+
     /// Fetch details of a single video by ID
     #[allow(dead_code)]
     pub async fn get_video(&self, video_id: &str) -> Result<Video> {
