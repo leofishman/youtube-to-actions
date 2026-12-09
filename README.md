@@ -398,7 +398,7 @@ token_file = "~/.config/yt2action/invidious-token"   # or set YT2ACTION_INVIDIOU
 2. Generate an API token in the account at `/authorize_token` with the scopes `GET:playlists*`, `POST:playlists*` and `DELETE:playlists*`. Store it in the file or the variable, never in `config.toml`.
 3. `yt2action list` checks that the token works.
 
-What changes with Invidious: a playlist video carries no description, publish date or statistics, so notes show only title, channel and length. Transcripts and audio still come from YouTube through `ytt` and `yt-dlp`. Tested against a mock of the API read from the Invidious source; **not yet verified against a live instance**, including the exact Bearer encoding of the token.
+What changes with Invidious: a playlist video carries no description, publish date or statistics, so notes show only title, channel and length. Transcripts and audio still come from YouTube through `ytt` and `yt-dlp`. Verified on 2026-12-09 against a live Invidious 2.20261114.0: listing, adding and removing work, with the token JSON sent as-is in `Authorization: Bearer`.
 
 ## willdodone inbox
 
