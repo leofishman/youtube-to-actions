@@ -129,6 +129,44 @@ impl YoutubeClient {
         Ok(videos)
     }
 
+    /// Every playlist of the authenticated account as (id, title).
+    pub async fn my_playlists(&self) -> Result<Vec<(String, String)>> {
+        let token = self.get_token().await?;
+        let mut out = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut url = "https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50".to_string();
+            if let Some(t) = &page {
+                url.push_str(&format!("&pageToken={t}"));
+            }
+            let resp = self.client.get(&url).bearer_auth(&token).send().await
+                .context("YouTube API request failed")?.json::<Value>().await?;
+            if let Some(e) = resp.get("error") {
+                anyhow::bail!("YouTube API error: {}", e["message"].as_str().unwrap_or("unknown"));
+            }
+            for it in resp["items"].as_array().into_iter().flatten() {
+                out.push((
+                    it["id"].as_str().unwrap_or_default().to_string(),
+                    it["snippet"]["title"].as_str().unwrap_or_default().to_string(),
+                ));
+            }
+            page = resp["nextPageToken"].as_str().map(str::to_string);
+            if page.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Title of a playlist (the ID if YouTube gives none).
+    pub async fn playlist_title(&self, playlist_id: &str) -> Result<String> {
+        let token = self.get_token().await?;
+        let url = format!("https://www.googleapis.com/youtube/v3/playlists?part=snippet&id={playlist_id}");
+        let resp = self.client.get(&url).bearer_auth(&token).send().await
+            .context("YouTube API request failed")?.json::<Value>().await?;
+        Ok(resp["items"][0]["snippet"]["title"].as_str().unwrap_or(playlist_id).to_string())
+    }
+
     /// Fetch details of a single video by ID
     #[allow(dead_code)]
     pub async fn get_video(&self, video_id: &str) -> Result<Video> {

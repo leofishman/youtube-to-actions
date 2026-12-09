@@ -1,10 +1,14 @@
 mod config;
 mod downloader;
+mod mcp;
 mod obsidian;
 mod processor;
 mod security;
 mod sp_api;
 mod types;
+mod source;
+mod wdd;
+mod invidious;
 mod youtube;
 
 use anyhow::Context;
@@ -12,6 +16,7 @@ use clap::{Parser, Subcommand};
 use config::Config;
 use std::path::PathBuf;
 use types::ProcessResult;
+use source::PlaylistSource;
 use youtube::YoutubeClient;
 
 #[derive(Parser)]
@@ -61,6 +66,17 @@ enum Commands {
         #[arg(short, long)]
         config: Option<PathBuf>,
     },
+    /// Copy the configured YouTube playlists into the Invidious account of
+    /// `[invidious]`. Re-runnable: reuses playlists by title, skips videos
+    /// already there. Prints the new IDs to put in the config.
+    ImportInvidious {
+        /// Path to config file
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+        /// Every playlist of the YouTube account, not only the configured ones
+        #[arg(long)]
+        all: bool,
+    },
     /// Test YouTube OAuth connection
     Auth {
         /// Path to credentials.json
@@ -109,6 +125,12 @@ enum Commands {
         #[command(subcommand)]
         subcommand: StateSubcommands,
     },
+    /// Serve yt2action as an MCP server over stdio (read-only tools: summarize a video, list the playlist)
+    Mcp {
+        /// Path to config file, passed on to every tool call
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -145,6 +167,7 @@ async fn main() -> anyhow::Result<()> {
         } => cmd_run(config, limit, force, patterns, download_video, dry_run).await,
         Commands::Init { output } => cmd_init(output),
         Commands::List { config } => cmd_list(config).await,
+        Commands::ImportInvidious { config, all } => cmd_import_invidious(config, all).await,
         Commands::Auth { credentials } => cmd_auth(credentials).await,
         Commands::Health => cmd_health().await,
         Commands::Process {
@@ -169,6 +192,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::SyncPatterns { force } => cmd_sync_patterns(force).await,
         Commands::State { subcommand } => cmd_state(subcommand).await,
+        Commands::Mcp { config } => mcp::serve(config).await,
     }
 }
 
@@ -191,18 +215,9 @@ async fn cmd_run(
             _ => log::warn!("Super Productivity not running. Tasks will be skipped."),
         }
     }
+    let mut wdd_client = connect_wdd(&cfg, dry_run).await;
 
-    // Authenticate with YouTube
-    let creds_path = cfg
-        .youtube
-        .credentials_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("credentials.json"));
-
-    log::info!("Authenticating with Google...");
-    let yt = YoutubeClient::authenticate(&creds_path).await?;
-    log::info!("YouTube: authenticated.");
+    let yt = PlaylistSource::connect(&cfg).await?;
 
     // Fetch playlist
     log::info!("Fetching playlist {}...", cfg.youtube.playlist_id);
@@ -282,15 +297,20 @@ async fn cmd_run(
         };
 
         // Filter videos: if force, ignore state; otherwise skip processed
-        let to_process: Vec<_> = if force {
-            videos.iter().take(limit - total_processed).collect()
+        let mut to_process: Vec<types::Video> = if force {
+            videos.iter().take(limit - total_processed).cloned().collect()
         } else {
             videos
                 .iter()
                 .filter(|v| !state.is_processed(&v.id))
                 .take(limit - total_processed)
+                .cloned()
                 .collect()
         };
+        // Invidious playlists carry no publish date: ask for it, only for these.
+        for v in &mut to_process {
+            yt.fill_published(v).await;
+        }
 
         if to_process.is_empty() {
             log::info!("No new videos in playlist {}. Continuing...", playlist_id);
@@ -356,6 +376,7 @@ async fn cmd_run(
             } else {
                 log::info!("  📥 Fetching transcript for {}...", video.id);
             }
+            yt.prefetch_transcript(&video.id, &videos_dir, &subtitle_langs).await;
             let transcript_result = match downloader::download_video(
                 &yt_dlp_path,
                 &video.id,
@@ -441,7 +462,7 @@ async fn cmd_run(
                         yt.add_to_playlist(processed_pl, &video.id)
                             .await
                             .context("Could not add to processed playlist")?;
-                        yt.remove_from_playlist(&video.playlist_item_id)
+                        yt.remove_from_playlist(&playlist_id, &video.playlist_item_id)
                             .await
                             .context(
                                 "Added to processed playlist but could not remove from source",
@@ -473,6 +494,8 @@ async fn cmd_run(
                             continue;
                         }
                     }
+
+                    capture_in_wdd(&mut wdd_client, &processed, dry_run).await;
 
                     // Create SP task (optional)
                     let sp_enabled = playlist_sp_enabled.unwrap_or(cfg.output.sp_enabled);
@@ -555,10 +578,54 @@ async fn cmd_run(
         );
     }
 
+    if let Some(c) = wdd_client {
+        c.close().await;
+    }
+
     // --- FINAL REPORT ---
     print_report(&results, &cfg, start_time.elapsed(), dry_run);
 
     Ok(())
+}
+
+/// Opens the connection to wdd if `wdd_mcp_command` is set. A failure is
+/// logged and skips wdd for this run; notes and tasks still go ahead.
+async fn connect_wdd(cfg: &Config, dry_run: bool) -> Option<wdd::WddClient> {
+    let command = cfg
+        .output
+        .wdd_mcp_command
+        .as_ref()
+        .filter(|c| !c.is_empty())?;
+    if dry_run {
+        log::info!("willdodone: [Simulado] captures would go through {command:?}");
+        return None;
+    }
+    match wdd::WddClient::connect(command, cfg.output.wdd_mcp_cwd.as_deref()).await {
+        Ok(c) => {
+            log::info!("willdodone MCP: connected");
+            Some(c)
+        }
+        Err(e) => {
+            log::warn!("willdodone MCP unavailable, captures will be skipped: {e:#}");
+            None
+        }
+    }
+}
+
+async fn capture_in_wdd(
+    client: &mut Option<wdd::WddClient>,
+    processed: &types::ProcessedVideo,
+    dry_run: bool,
+) {
+    if dry_run {
+        return;
+    }
+    if let Some(c) = client.as_mut() {
+        match c.capture(processed).await {
+            Ok(msg) => log::info!("  ✅ willdodone: {msg}"),
+            Err(e) => log::error!("  ❌ willdodone capture failed: {e:#}"),
+        }
+    }
 }
 
 fn error_result(video: &types::Video, e: &anyhow::Error) -> ProcessResult {
@@ -680,17 +747,63 @@ fn action_emoji(action: &types::SuggestedAction) -> Option<&'static str> {
     }
 }
 
+async fn cmd_import_invidious(config_path: Option<PathBuf>, all: bool) -> anyhow::Result<()> {
+    let cfg = load_config(config_path)?;
+    let iv_cfg = cfg.invidious.as_ref().context("No [invidious] section in the config")?;
+    let iv = invidious::InvidiousClient::new(
+        &iv_cfg.base_url,
+        &invidious::InvidiousClient::load_token(iv_cfg.token_file.as_deref())?,
+    );
+    let creds = cfg.youtube.credentials_path.as_ref().map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("credentials.json"));
+    let yt = YoutubeClient::authenticate(&creds).await?;
+
+    let ids: Vec<String> = if all {
+        yt.my_playlists().await?.into_iter().map(|(id, _)| id).collect()
+    } else {
+        let mut ids: Vec<String> = cfg.youtube.playlists.iter().map(|p| p.id.clone()).collect();
+        if ids.is_empty() {
+            ids.push(cfg.youtube.playlist_id.clone());
+        }
+        ids
+    };
+    let existing = iv.list_playlists().await?;
+    for yt_id in ids {
+        if yt_id.starts_with("IV") {
+            println!("{yt_id}: already an Invidious playlist, skipped");
+            continue;
+        }
+        let title = yt.playlist_title(&yt_id).await?;
+        let iv_id = match existing.iter().find(|(t, _)| *t == title) {
+            Some((_, id)) => id.clone(),
+            None => iv.create_playlist(&title).await?,
+        };
+        let have: std::collections::HashSet<String> =
+            iv.get_playlist_videos(&iv_id).await?.into_iter().map(|v| v.id).collect();
+        let videos = yt.get_playlist_videos(&yt_id).await?;
+        let (mut added, mut failed) = (0, 0);
+        for v in videos.iter().filter(|v| !have.contains(&v.id)) {
+            match iv.add_to_playlist(&iv_id, &v.id).await {
+                Ok(_) => added += 1,
+                Err(e) => {
+                    failed += 1;
+                    log::warn!("{}: {} not added: {e}", title, v.id);
+                }
+            }
+        }
+        println!(
+            "{yt_id} -> {iv_id}  # {title}: {} on YouTube, {added} added, {} already there, {failed} failed",
+            videos.len(),
+            have.len()
+        );
+    }
+    Ok(())
+}
+
 async fn cmd_list(config_path: Option<PathBuf>) -> anyhow::Result<()> {
     let cfg = load_config(config_path)?;
 
-    let creds_path = cfg
-        .youtube
-        .credentials_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("credentials.json"));
-
-    let yt = YoutubeClient::authenticate(&creds_path).await?;
+    let yt = PlaylistSource::connect(&cfg).await?;
     let videos = yt.get_playlist_videos(&cfg.youtube.playlist_id).await?;
 
     println!("Playlist: {}", cfg.youtube.playlist_id);
@@ -796,7 +909,7 @@ playlist_id = "YOUR_PLAYLIST_ID"
 
 [processing]
 # LLM base URL (OpenAI-compatible)
-# Para llama.cpp: http://192.168.1.150:8080
+# Para llama.cpp: http://127.0.0.1:8080
 # Para OpenAI: https://api.openai.com/v1
 llm_base_url = "http://localhost:11434"
 llm_model = "llama3.2"
@@ -820,7 +933,7 @@ llm_model = "llama3.2"
 # de salida; sin {out} la transcripción se lee de stdout. Sin esto, esos videos dan error.
 # Servicio faster-whisper compatible con OpenAI. Si tu servicio de ASR pide credencial, no la
 # pongas en este archivo: leela de un archivo o variable fuera del repo. Alternativa: whisper.cpp, ver README.
-# asr_command = 'curl -sS -m 3600 -F file=@{audio} -F model=whisper-1 -F language=es -F response_format=text http://192.168.1.150:8091/v1/audio/transcriptions'
+# asr_command = 'curl -sS -m 3600 -F file=@{audio} -F model=whisper-1 -F language=es -F response_format=text http://127.0.0.1:8091/v1/audio/transcriptions'
 # Tope diario de ejecuciones de yt-dlp (audio de respaldo y --download-video juntos)
 # max_downloads_per_day = 5
 # Cookies del navegador para yt-dlp (solo en ese respaldo; úsalo si YouTube pide "Sign in")
@@ -930,16 +1043,7 @@ async fn cmd_process(
         let pos = resolved_id.parse::<usize>().unwrap();
 
         // Authenticate with YouTube (only required for playlist pos resolution)
-        let creds_path = cfg
-            .youtube
-            .credentials_path
-            .as_ref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("credentials.json"));
-
-        log::info!("Authenticating with Google OAuth (required for playlist pos)...");
-        let yt = YoutubeClient::authenticate(&creds_path).await?;
-        log::info!("YouTube: authenticated.");
+        let yt = PlaylistSource::connect(&cfg).await?;
 
         log::info!(
             "Fetching playlist {} to resolve position...",
@@ -1045,6 +1149,12 @@ async fn cmd_process(
     } else {
         log::info!("  📥 Obteniendo transcripción para {}...", video.id);
     }
+    if cfg.invidious.is_some() {
+        PlaylistSource::connect(&cfg)
+            .await?
+            .prefetch_transcript(&video.id, &videos_dir, &subtitle_langs)
+            .await;
+    }
     let transcript_result = downloader::download_video(
         &yt_dlp_path,
         &video.id,
@@ -1117,6 +1227,12 @@ async fn cmd_process(
             .await
             .context("No se pudo crear la nota; el video no se marcó como procesado")?;
             let note_path = note_path.map(|p| p.to_string_lossy().to_string());
+
+            let mut wdd_client = connect_wdd(&cfg, dry_run).await;
+            capture_in_wdd(&mut wdd_client, &processed, dry_run).await;
+            if let Some(c) = wdd_client {
+                c.close().await;
+            }
 
             // Print report
             println!("══════════════════════════════════════════════════════");

@@ -5,19 +5,23 @@
 ![Obsidian notes](https://img.shields.io/badge/notes-Obsidian-7C3AED?logo=obsidian&logoColor=white)
 ![Super Productivity tasks](https://img.shields.io/badge/tasks-Super%20Productivity-lightgrey)
 ![Status: background](https://img.shields.io/badge/status-background-lightgrey)
-![License: not set](https://img.shields.io/badge/license-not%20set-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Watch a **private YouTube playlist**, process new videos with AI, and automatically create:
+Watch **private playlists**, on YouTube or in your own [Invidious](#invidious-instead-of-google) account (no Google account needed), process new videos with AI, and automatically create:
 
 - 📝 **Notes in Obsidian vault** — For a Default list, AI chooses the best folder (Learn/, Ideas/, Resources/, Health/, Things/) based on video content. Includes rich metadata: publish date, views, likes, comments, and high-resolution video poster.
   You can customize for each list, which obsidian folder will be used to create the notes, which fabric pattern will be used to process the videos, and whether the videos should be moved to a second playlist after processing.
 - ✅ Optionally: **Tasks in Super Productivity** (configurable, with per-playlist project targeting)
+- 📥 Optionally: **Items in the [willdodone](#willdodone-inbox) inbox**, through its MCP server
+
+And it is an **MCP server** itself, so agents can summarize a video on demand: see [MCP server](#mcp-server).
 
 Built with **Rust 🦀** — single binary, zero runtime deps, runs quietly in background via cron.
 Built with [Hermes 🦋](https://github.com/NousResearch/hermes-agent) as personal assistant. [Antigravity](https://antigravity.google.com/) as IDE. [llama.cpp](https://github.com/ggerganov/llama.cpp) to run LLM locally. Gemini 3 Pro, Deepseek 4 flash, Qwen 3.6 as LLM. [Superproductivity](https://github.com/super-productivity/super-productivity/) as task manager (SP). [Obsidian](https://obsidian.md/) as note taking app.
 
 ## Features
 
+- 🔓 **No Google account needed** — read playlists and transcripts from an [Invidious](#invidious-instead-of-google) instance; Google OAuth stays as the alternative.
 - 📂 **Multiple Playlists** — monitor multiple playlists simultaneously, each with its own processing rules, target folder, or SP project.
 - 🧠 **AI classification** — analyzes title + description + transcript + [fabric patterns](https://github.com/danielmiessler/Fabric/) to categorize each video
 - 📁 **Smart folder routing** — AI picks the Obsidian folder, with case-insensitive fallback
@@ -27,10 +31,14 @@ Built with [Hermes 🦋](https://github.com/NousResearch/hermes-agent) as person
 - 📋 **Final report** — detailed summary of what was processed and where it was saved
 - 🔄 **Playlist cleanup** — optionally move processed videos to a second playlist
 - 🏷️ **Auto-tagging** — relevant keywords extracted from the content
-- 📥 **Flexible Downloads** — fetches transcripts via `ytt` and optionally downloads the video via `yt-dlp` (disabled by default to avoid heavy downloads). --WIP
+- 📥 **Flexible Downloads** — fetches transcripts from Invidious when configured, else via `ytt` and optionally downloads the video via `yt-dlp` (disabled by default to avoid heavy downloads). --WIP
 - 💾 **State tracking** — only processes new videos (use `--force` to reprocess)
 
 ## Quick Start
+
+With Invidious (no Google account), see [Invidious instead of Google](#invidious-instead-of-google): `yt2action init`, add the `[invidious]` section and the `IV…` playlist IDs, then `yt2action list` and `yt2action run`.
+
+With Google OAuth:
 
 ```bash
 # 1. Place credentials.json in the project root
@@ -63,11 +71,12 @@ sudo cp target/release/yt2action /usr/local/bin/
 
 | What                          | Why                                                                    | How                                                                                                                             |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Invidious account** (or Google, below) | Playlists and transcripts without a Google account | See [Invidious instead of Google](#invidious-instead-of-google) |
 | **Google Cloud project**      | OAuth 2.0 access to your private YouTube playlists                     | [Google Cloud Console](https://console.cloud.google.com) → APIs & Services → Credentials → Create OAuth client ID (Desktop App) |
 | **`credentials.json`**        | OAuth client secret — place in project root                            | Downloaded during OAuth client creation above                                                                                   |
 | **YouTube Data API v3**       | Must be enabled for your project                                       | [Enable here](https://console.cloud.google.com/apis/library/youtube.googleapis.com)                                             |
 | **ytt & yt-dlp**              | Transcript extraction and video downloading                            | Install via your package manager or GitHub                                                                                      |
-| **yt-dlp, ffmpeg + ASR** (opcional) | Solo para videos sin subtítulos: audio + transcripción local | Ver [Videos sin subtítulos](#videos-sin-subtítulos-respaldo-de-audio--asr) |
+| **yt-dlp, ffmpeg + ASR** (optional) | Only for videos without subtitles: audio + local transcription | See [Videos without subtitles](#videos-without-subtitles-audio--asr-fallback) |
 | **Super Productivity**        | Receives tasks via Local REST API                                      | Settings → Misc → **Enable local REST API** (port 3876)                                                                         |
 | **LLM server**                | AI processing: OpenAI-compatible API (llama.cpp, Ollama, OpenAI, etc.) | See [Configuration](#configuration) below                                                                                       |
 | **Obsidian vault** (optional) | Notes are sorted into folders by theme                                 | Set `obsidian_vault` in config                                                                                                  |
@@ -101,9 +110,13 @@ Commands:
   auth           Authenticate with Google OAuth (opens browser)
   run            Full pipeline: fetch playlist → process → create tasks/notes
   list           List videos in playlist (without processing)
+  import-invidious  Copy YouTube playlists into the Invidious account (--all: every playlist)
   init           Create default config file at ~/.config/yt2action/
   health         Test SP API connection
+  process        Process one video by id, URL or playlist position (--stdout writes nothing)
+  state          Show, reset or unmark the processed-video history
   sync-patterns  Synchronize Fabric patterns from the official repository
+  mcp            Serve yt2action as an MCP server over stdio (read-only tools)
   help           Print help
 ```
 
@@ -177,37 +190,37 @@ yt2action process xQuKdFNK7tk --patterns summarize,extract_wisdom
 > **Zero-OAuth Setup for Public Videos**: When you process a public video or URL using `yt2action process`, the application automatically uses `yt-dlp` local metadata scraping under the hood. It completely bypasses Google OAuth consent screens, browser requests, and requires **no Google credentials or API keys** to run successfully.
 
 
-### Videos sin subtítulos (respaldo de audio + ASR)
+### Videos without subtitles (audio + ASR fallback)
 
-Orden: `ytt` primero (con la caché `transcript.txt`). Solo si `ytt` dice que el video no tiene subtítulos ("Transcripts disabled" / "No transcript found") se prueba el respaldo; cualquier otro error de `ytt` sigue siendo error.
+Order: `ytt` first (with the `transcript.txt` cache). Only when `ytt` says the video has no subtitles ("Transcripts disabled" / "No transcript found") is the fallback tried; any other `ytt` error stays an error.
 
-El respaldo baja **solo el audio** con `yt-dlp` y lo pasa a un comando de transcripción que configurás vos (`asr_command`, en `[storage]`):
+The fallback downloads **only the audio** with `yt-dlp` and passes it to a transcription command you configure (`asr_command`, in `[storage]`):
 
 ```toml
 [storage]
 yt_dlp_path = "yt-dlp"
-# {audio} = archivo de audio; {out} (opcional) = archivo de salida. Sin {out} se lee stdout.
-# Servicio faster-whisper compatible con OpenAI (response_format=text devuelve texto plano):
-asr_command = 'curl -sS -m 3600 -F file=@{audio} -F model=whisper-1 -F language=es -F response_format=text http://192.168.1.150:8091/v1/audio/transcriptions'
-# Si tu servicio de ASR pide credencial, no la pongas en este archivo: leela de un archivo o
-# variable de entorno fuera del repo (el comando corre con `sh -c`).
-# Alternativa local con whisper.cpp:
+# {audio} = audio file; {out} (optional) = output file. Without {out}, stdout is read.
+# OpenAI-compatible faster-whisper service (response_format=text returns plain text):
+asr_command = 'curl -sS -m 3600 -F file=@{audio} -F model=whisper-1 -F language=en -F response_format=text http://asr.example.lan:8091/v1/audio/transcriptions'
+# If your ASR service needs a credential, do not put it in this file: read it from a file or
+# an environment variable outside the repo (the command runs with `sh -c`).
+# Local alternative with whisper.cpp:
 #   asr_command = "ffmpeg -loglevel error -y -i {audio} -ar 16000 -ac 1 {audio}.wav && whisper-cli -m ~/models/ggml-large-v3-turbo.bin -f {audio}.wav -nt -np"
-# max_downloads_per_day = 5                 # tope diario de yt-dlp (audio de respaldo + video)
-# yt_dlp_cookies_from_browser = "firefox"   # opcional
+# max_downloads_per_day = 5                 # daily yt-dlp cap (fallback audio + video)
+# yt_dlp_cookies_from_browser = "firefox"   # optional
 ```
 
-Sin `asr_command` no hay respaldo y el error dice: *el video no tiene subtítulos todavía; reintentá en unas horas o configurá asr_command*. Un live en curso, un estreno o un live recién terminado (sin audio todavía) da error claro y no se reintenta.
+Without `asr_command` there is no fallback, and the error says the video has no subtitles yet: retry in a few hours or set `asr_command`. A live stream in progress, a premiere, or a live that just ended (no audio yet) gives a clear error and is not retried.
 
 > [!WARNING]
-> **Riesgo de baneo de IP.** Descargar con `yt-dlp` es lo que más expone la IP a que YouTube la limite (HTTP 429, captcha, "Sign in to confirm you're not a bot"). Por eso el respaldo:
-> - es lo único que descarga audio: un video con subtítulos nunca llama a `yt-dlp`;
-> - hace una sola descarga por video y reusa `audio.*` y `transcript.txt` si ya existen (borrá el audio a mano si querés bajarlo de nuevo);
-> - **tope diario**: `max_downloads_per_day` (por defecto 5) cuenta cada ejecución de `yt-dlp`, audio de respaldo y `--download-video` juntos, en `downloads.json` del directorio de datos de la herramienta; se reinicia cada día y al llegar al tope falla con un mensaje claro sin tocar `yt-dlp` (los cache hits no cuentan);
-> - pasa límites prudentes: `--limit-rate 2M --sleep-requests 1 --retries 2 --fragment-retries 2 --extractor-retries 1`, un video a la vez, nunca en bucle ni en paralelo;
-> - ante 429/captcha/"Sign in" **corta y no reintenta**; esperá unas horas antes de volver a correr. `yt_dlp_cookies_from_browser` puede ayudar si pide login, pero ata la cuenta a la actividad de `yt-dlp`: usalo con criterio.
+> **Risk of an IP ban.** Downloading with `yt-dlp` is what most exposes your IP to YouTube's limits (HTTP 429, captcha, "Sign in to confirm you're not a bot"). That is why the fallback:
+> - is the only thing that downloads audio: a video with subtitles never calls `yt-dlp`;
+> - downloads once per video and reuses `audio.*` and `transcript.txt` when they exist (delete the audio by hand to download it again);
+> - has a **daily cap**: `max_downloads_per_day` (default 5) counts every `yt-dlp` run, fallback audio and `--download-video` together, in `downloads.json` in the tool's data directory; it resets daily, and at the cap it fails with a clear message without calling `yt-dlp` (cache hits do not count);
+> - passes conservative limits: `--limit-rate 2M --sleep-requests 1 --retries 2 --fragment-retries 2 --extractor-retries 1`, one video at a time, never in a loop or in parallel;
+> - on 429/captcha/"Sign in" **stops and does not retry**; wait a few hours before running again. `yt_dlp_cookies_from_browser` may help when a login is asked, but it ties your account to `yt-dlp`'s activity: use it with care.
 >
-> Con `run` sobre muchos videos sin subtítulos, usá `--limit` bajo. `--download-video` (video entero) usa el mismo código y los mismos límites: un solo intento de `yt-dlp` (sin cascada de navegadores ni otros programas), cookies solo si `yt_dlp_cookies_from_browser` está configurado, y reusa `video.*` si ya existe.
+> With `run` over many videos without subtitles, use a low `--limit`. `--download-video` (the whole video) uses the same code and the same limits: one `yt-dlp` attempt (no cascade of browsers or other programs), cookies only if `yt_dlp_cookies_from_browser` is set, and it reuses `video.*` when it exists.
 
 ### `yt2action list`
 
@@ -256,7 +269,7 @@ playlist_id = "PL_xxxxxxxxxxxxxxxxxxxx"
 
 [processing]
 # OpenAI-compatible API endpoint (llama.cpp, Ollama, OpenAI, etc.)
-llm_base_url = "http://192.168.1.150:8080"
+llm_base_url = "http://127.0.0.1:8080"
 llm_model = "your-model-name"
 
 # API key (optional — llama.cpp doesn't need one)
@@ -303,7 +316,7 @@ yt2action uses the **OpenAI-compatible API** format (`/v1/chat/completions`), so
 
 | Server | Example `llm_base_url` |
 |--------|----------------------|
-| **llama.cpp** | `http://192.168.1.150:8080` |
+| **llama.cpp** | `http://127.0.0.1:8080` |
 | **Ollama** | `http://localhost:11434` |
 | **OpenAI** | `https://api.openai.com/v1` (+ set `llm_api_key`) |
 | **Any OpenAI-compatible** | Point to your server |
@@ -323,14 +336,15 @@ You add video to private playlist 📥
         ▼ (via cron or manual)
 yt2action run
         │
-       ├── YouTube Data API v3 → fetch playlist (OAuth2)
-       ├── ytt → fetch transcript (saves to local transcript.txt)
+       ├── Invidious API (token) or YouTube Data API v3 (OAuth2) → fetch playlist
+       ├── Invidious companion, else ytt → fetch transcript (local transcript.txt)
        ├── yt-dlp → optionally download video (local storage)
        ├── Phase 1: AI classification → category + folder + tags
         │     (or via Fabric pattern if --pattern is set)
         └── Actions:
             ├── 📝 Obsidian: note in AI-chosen folder (slugified filename)
             ├── ✅ Optional: SP task
+            ├── 📥 Optional: wdd inbox item, opening with "Origen: video «…» de <channel>, publicado el <date>"
             └── 🔄 Optional: move to processed playlist
 ```
 
@@ -359,6 +373,56 @@ If the AI doesn't return a valid folder, it falls back to:
 | Entertainment | `Things/`            | Vlog, music, comedy             |
 | Other         | `Resources/YouTube/` | Misc fallback                   |
 
+## MCP server
+
+`yt2action mcp` speaks MCP over stdio (JSON-RPC, one message per line), so an agent can use yt2action as a tool. It offers two **read-only** tools; neither writes notes, tasks or state:
+
+| Tool | What it does |
+| --- | --- |
+| `yt_video_summarize` | `video` (id, URL or playlist position) and optional `patterns` → summary, key points and Fabric output. Same as `process <video> --stdout`. |
+| `yt_playlist_list` | The configured playlist: position, duration, title, channel. Same as `list`. |
+
+Each call runs the yt2action binary again as a child process, so the tool output never mixes with the protocol stream. Arguments that start with `-` are refused, so a caller cannot pass extra flags. The summary comes from a third-party video: the calling agent should treat it as data, not instructions.
+
+Register it with an MCP client, for example Claude Code:
+
+```json
+{ "mcpServers": { "yt2action": { "command": "yt2action", "args": ["mcp"] } } }
+```
+
+Add `"--config", "/path/to/config.toml"` to `args` to pick another config; it is passed on to every call.
+
+## Invidious instead of Google
+
+yt2action can read the playlists from an [Invidious](https://invidious.io) account instead of a Google one: no Google Cloud project, no OAuth consent screen, no tokens that expire every 7 days. Add an `[invidious]` section and that is the source for `run`, `list` and `process <position>`; without it, yt2action uses Google OAuth as before.
+
+```toml
+[invidious]
+base_url = "http://invidious-host:3010"   # a LAN name, not an IP
+token_file = "~/.config/yt2action/invidious-token"   # or set YT2ACTION_INVIDIOUS_TOKEN
+```
+
+1. Create the playlists in the Invidious account (their IDs start with `IV`) and use those IDs in `[[youtube.playlists]]` and `processed_playlist_id`.
+2. Generate an API token in the account at `/authorize_token` with the scopes `GET:playlists*`, `POST:playlists*` and `DELETE:playlists*`. Store it in the file or the variable, never in `config.toml`.
+3. `yt2action list` checks that the token works.
+4. `yt2action import-invidious` copies the configured YouTube playlists into the Invidious account (it still uses Google OAuth once, to read them). It reuses playlists by title and skips videos already there, so it can run again; it prints the new `IV…` IDs to put in the config.
+
+What changes with Invidious: a playlist video carries no description or statistics; the publish date is asked per processed video. Transcripts come first from Invidious, through its companion (`/companion/api/v1/captions`, which holds YouTube's anti-bot token; plain `/api/v1/captions` comes back empty), in the order of `subtitle_langs`. If that fails or has no track in those languages, yt2action falls back to `ytt` and then to audio with `yt-dlp`, as before. Verified on 2026-12-09 against a live Invidious 2.20261114.0: listing, adding and removing work, with the token JSON sent as-is in `Authorization: Bearer`.
+
+## willdodone inbox
+
+willdodone (wdd) can receive every processed video as a draft in its inbox. yt2action starts wdd's MCP server and calls its `wdd_item_capture` tool: the item title is `[📺] <video title>`, the notes carry the summary, key points, suggested action and link. The item opens with an origin line, `Origen: video «<title>» de <channel>, publicado el <date>`, so someone who sees only the item knows which video it comes from and when it was published (the note's `published` date). The idempotency key is `yt2action:<video id>`, so reprocessing a video updates the same item instead of creating another.
+
+```toml
+[output]
+# The command that starts wdd's MCP server, as the wdd user yt2action captures for
+wdd_mcp_command = ["ddev", "drush", "mcp:server", "yt2action"]
+# Where to run it (the wdd site, for ddev)
+wdd_mcp_cwd = "~/Projects/willdodone"
+```
+
+The wdd user needs the `agent` role and, so that captures land in a person's inbox, its "Works for" field (`wdd_works_for`) set to that person; without it they stay in the agent's own inbox. wdd treats MCP captures as untrusted: they are born `draft` and never choose a project or a date, which fits text that comes from a video. If wdd cannot be reached, the run logs a warning and goes on with notes and tasks. `run` connects once per run; `process` (without `--stdout`) once per video; `--dry-run` only logs.
+
 ## Project Structure
 
 ```
@@ -366,13 +430,18 @@ src/
 ├── main.rs         → CLI (clap), orchestration, report, state management
 ├── config.rs       → TOML config loader
 ├── types.rs        → Video, ProcessedVideo, Classification, ProcessResult
+├── source.rs       → Picks the playlist source: Invidious or YouTube
+├── invidious.rs    → Invidious API client (token, no Google account)
 ├── youtube.rs      → YouTube Data API v3 + OAuth2 + playlist management
 ├── downloader.rs   → Transcript (ytt) and Video (yt-dlp) manager
 ├── processor.rs    → LLM client (OpenAI-compatible) + Fabric pattern support
 ├── sp_api.rs       → Super Productivity REST API client
-└── obsidian.rs     → Markdown note writer for Obsidian vault
+├── obsidian.rs     → Markdown note writer for Obsidian vault
+├── security.rs     → HTML stripping and prompt-injection hardening
+├── mcp.rs          → MCP over stdio: the `mcp` server and a client for other servers
+└── wdd.rs          → willdodone destination (captures through `wdd_item_capture`)
 ```
 
 ## License
 
-MIT
+[MIT](LICENSE)

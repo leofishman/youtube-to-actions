@@ -10,6 +10,18 @@ pub struct Config {
     pub output: OutputConfig,
     #[serde(default)]
     pub storage: StorageConfig,
+    /// Invidious as the playlist source, instead of Google OAuth
+    #[serde(default)]
+    pub invidious: Option<InvidiousConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvidiousConfig {
+    /// Base URL of the Invidious instance, e.g. http://127.0.0.1:3000
+    pub base_url: String,
+    /// File holding the API token (scopes GET/POST/DELETE:playlists*).
+    /// YT2ACTION_INVIDIOUS_TOKEN takes precedence. Never put the token here.
+    pub token_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,7 +56,7 @@ pub struct PlaylistPatternConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessingConfig {
-    /// LLM base URL (OpenAI-compatible, e.g. http://192.168.1.150:8080 for llama.cpp)
+    /// LLM base URL (OpenAI-compatible, e.g. http://127.0.0.1:8080 for llama.cpp)
     pub llm_base_url: Option<String>,
     /// Model name (e.g. model filename for llama.cpp)
     pub llm_model: Option<String>,
@@ -66,6 +78,14 @@ pub struct OutputConfig {
 
     /// Create notes in Obsidian
     pub obsidian_vault: Option<String>,
+
+    /// Capture each processed video into willdodone's inbox through its MCP
+    /// server: the command that starts it, e.g. ["ddev", "drush", "mcp:server", "yt2action"]
+    #[serde(default)]
+    pub wdd_mcp_command: Option<Vec<String>>,
+    /// Working directory for `wdd_mcp_command` (the wdd site, for ddev)
+    #[serde(default)]
+    pub wdd_mcp_cwd: Option<String>,
 
     /// Category → Vault folder mapping
     /// Override defaults: tutorial, concept, tool, news, health, entertainment, other
