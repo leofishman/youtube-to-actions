@@ -390,7 +390,7 @@ yt2action can read the playlists from an [Invidious](https://invidious.io) accou
 
 ```toml
 [invidious]
-base_url = "http://127.0.0.1:3000"
+base_url = "http://invidious-host:3010"   # a LAN name, not an IP
 token_file = "~/.config/yt2action/invidious-token"   # or set YT2ACTION_INVIDIOUS_TOKEN
 ```
 
