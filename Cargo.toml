@@ -3,6 +3,7 @@ name = "yt2action"
 version = "0.2.0"
 edition = "2024"
 description = "Watch a private YouTube playlist, process new videos with AI, and create tasks in Super Productivity + notes in Obsidian"
+license = "MIT"
 authors = ["Leo Fishman <leofishman@gmail.com>"]
 
 [dependencies]

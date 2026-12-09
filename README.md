@@ -5,7 +5,7 @@
 ![Obsidian notes](https://img.shields.io/badge/notes-Obsidian-7C3AED?logo=obsidian&logoColor=white)
 ![Super Productivity tasks](https://img.shields.io/badge/tasks-Super%20Productivity-lightgrey)
 ![Status: background](https://img.shields.io/badge/status-background-lightgrey)
-![License: not set](https://img.shields.io/badge/license-not%20set-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Watch a **private YouTube playlist**, process new videos with AI, and automatically create:
 
@@ -417,4 +417,4 @@ src/
 
 ## License
 
-MIT
+[MIT](LICENSE)
