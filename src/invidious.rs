@@ -96,6 +96,35 @@ impl InvidiousClient {
         unix_to_rfc3339(body["published"].as_i64()).context("no published field")
     }
 
+    /// Transcript as plain text, from the first caption track whose language
+    /// matches `langs` (in order). The companion serves the track with its
+    /// po_token; `/api/v1/captions` alone comes back empty. `Ok(None)` when
+    /// no track matches.
+    pub async fn transcript(&self, video_id: &str, langs: &[&str]) -> Result<Option<String>> {
+        let list: Value = self.client
+            .get(format!("{}/api/v1/captions/{video_id}", self.base_url))
+            .send().await.context("Invidious request failed")?
+            .json().await.context("Invidious: response is not JSON")?;
+        let tracks: Vec<(String, String)> = list["captions"].as_array().into_iter().flatten()
+            .map(|c| (c["label"].as_str().unwrap_or_default().to_string(),
+                      c["languageCode"].as_str().unwrap_or_default().to_string()))
+            .collect();
+        let Some(label) = pick_track(&tracks, langs) else {
+            return Ok(None);
+        };
+        let resp = self.client
+            .get(format!("{}/companion/api/v1/captions/{video_id}", self.base_url))
+            .query(&[("label", label.as_str())])
+            .send().await.context("Invidious companion request failed")?;
+        let status = resp.status();
+        let vtt = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            anyhow::bail!("Invidious captions failed: HTTP {status}");
+        }
+        let text = vtt_to_text(&vtt);
+        Ok((!text.trim().is_empty()).then_some(text))
+    }
+
     /// The account's playlists as (title, playlistId).
     pub async fn list_playlists(&self) -> Result<Vec<(String, String)>> {
         let resp = self.client.get(self.url("playlists")).bearer_auth(&self.token).send().await
@@ -162,6 +191,45 @@ impl InvidiousClient {
         log::info!("Removed playlist item {item_id}");
         Ok(())
     }
+}
+
+/// First track whose language code equals, or starts with, a wanted language.
+fn pick_track(tracks: &[(String, String)], langs: &[&str]) -> Option<String> {
+    langs.iter().find_map(|l| {
+        let base = l.split('-').next().unwrap_or(l);
+        tracks.iter()
+            .find(|(_, code)| code == l)
+            .or_else(|| tracks.iter().find(|(_, code)| code.split('-').next() == Some(base)))
+            .map(|(label, _)| label.clone())
+    })
+}
+
+/// WebVTT to plain text: drops the header, cue timings and inline tags, and
+/// the lines auto-generated captions repeat from cue to cue.
+fn vtt_to_text(vtt: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for raw in vtt.lines() {
+        let l = raw.trim();
+        if l.is_empty() || l.contains("-->") || l == "WEBVTT"
+            || l.starts_with("Kind:") || l.starts_with("Language:") {
+            continue;
+        }
+        let mut t = String::new();
+        let mut in_tag = false;
+        for ch in l.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                c if !in_tag => t.push(c),
+                _ => {}
+            }
+        }
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() && out.last() != Some(&t) {
+            out.push(t);
+        }
+    }
+    out.join("\n")
 }
 
 fn unix_to_rfc3339(secs: Option<i64>) -> Option<String> {
@@ -280,6 +348,31 @@ mod tests {
         let d = InvidiousClient::new(&base, "t").published_at("abc").await.unwrap();
         assert_eq!(d, "2024-12-09T00:00:00Z");
         assert!(h.await.unwrap()[0].starts_with("GET /api/v1/videos/abc?fields=published "));
+    }
+
+    #[test]
+    fn vtt_becomes_deduplicated_text() {
+        let vtt = "WEBVTT\nKind: captions\nLanguage: en\n\n00:00:00.080 --> 00:00:01.630\n \nI'm<00:00:00.199><c> going</c><c> on</c>\n\n00:00:01.630 --> 00:00:01.640\nI'm going on\n \n\n00:00:01.640 --> 00:00:03.000\nI'm going on\nnext line\n";
+        assert_eq!(vtt_to_text(vtt), "I'm going on\nnext line");
+    }
+
+    #[test]
+    fn track_follows_language_order_with_regional_fallback() {
+        let t = vec![("English (auto-generated)".to_string(), "en".to_string()),
+                     ("Spanish (Latin America)".to_string(), "es-419".to_string())];
+        assert_eq!(pick_track(&t, &["es", "en"]).as_deref(), Some("Spanish (Latin America)"));
+        assert_eq!(pick_track(&t, &["en-US"]).as_deref(), Some("English (auto-generated)"));
+        assert_eq!(pick_track(&t, &["fr"]), None);
+    }
+
+    #[tokio::test]
+    async fn transcript_comes_from_the_companion() {
+        let list = json!({"captions":[{"label":"English (auto-generated)","languageCode":"en"}]}).to_string();
+        let (base, h) = serve(vec![(200, list), (200, "WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n".into())]).await;
+        let t = InvidiousClient::new(&base, "t").transcript("abc", &["en"]).await.unwrap();
+        assert_eq!(t.as_deref(), Some("hello"));
+        let r = h.await.unwrap();
+        assert!(r[1].starts_with("GET /companion/api/v1/captions/abc?label=English+%28auto-generated%29 "), "{}", r[1]);
     }
 
     #[tokio::test]

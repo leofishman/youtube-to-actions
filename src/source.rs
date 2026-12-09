@@ -60,6 +60,29 @@ impl PlaylistSource {
         }
     }
 
+    /// With Invidious, writes the transcript into `<videos_dir>/<id>/transcript.txt`,
+    /// the cache the downloader reads first, so `ytt` and `yt-dlp` are skipped.
+    /// Any failure only logs: the downloader then goes on as before.
+    pub async fn prefetch_transcript(&self, video_id: &str, videos_dir: &std::path::Path, langs: &[&str]) {
+        let Self::Invidious(c) = self else { return };
+        let dest = videos_dir.join(video_id).join("transcript.txt");
+        if dest.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            return;
+        }
+        match c.transcript(video_id, langs).await {
+            Ok(Some(text)) => {
+                let write = std::fs::create_dir_all(videos_dir.join(video_id))
+                    .and_then(|_| std::fs::write(&dest, text));
+                match write {
+                    Ok(()) => log::info!("  📄 Transcript from Invidious"),
+                    Err(e) => log::warn!("  Could not save the Invidious transcript: {e}"),
+                }
+            }
+            Ok(None) => log::info!("  No Invidious captions in {langs:?}; trying ytt"),
+            Err(e) => log::warn!("  Invidious transcript failed ({e}); trying ytt"),
+        }
+    }
+
     /// YouTube needs only the item ID; Invidious needs the playlist too.
     pub async fn remove_from_playlist(&self, playlist_id: &str, item_id: &str) -> Result<()> {
         match self {

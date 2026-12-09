@@ -399,7 +399,7 @@ token_file = "~/.config/yt2action/invidious-token"   # or set YT2ACTION_INVIDIOU
 3. `yt2action list` checks that the token works.
 4. `yt2action import-invidious` copies the configured YouTube playlists into the Invidious account (it still uses Google OAuth once, to read them). It reuses playlists by title and skips videos already there, so it can run again; it prints the new `IV…` IDs to put in the config.
 
-What changes with Invidious: a playlist video carries no description, publish date or statistics, so notes show only title, channel and length. Transcripts and audio still come from YouTube through `ytt` and `yt-dlp`. Verified on 2026-12-09 against a live Invidious 2.20261114.0: listing, adding and removing work, with the token JSON sent as-is in `Authorization: Bearer`.
+What changes with Invidious: a playlist video carries no description or statistics; the publish date is asked per processed video. Transcripts come first from Invidious, through its companion (`/companion/api/v1/captions`, which holds YouTube's anti-bot token; plain `/api/v1/captions` comes back empty), in the order of `subtitle_langs`. If that fails or has no track in those languages, yt2action falls back to `ytt` and then to audio with `yt-dlp`, as before. Verified on 2026-12-09 against a live Invidious 2.20261114.0: listing, adding and removing work, with the token JSON sent as-is in `Authorization: Bearer`.
 
 ## willdodone inbox
 

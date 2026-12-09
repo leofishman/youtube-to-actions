@@ -376,6 +376,7 @@ async fn cmd_run(
             } else {
                 log::info!("  📥 Fetching transcript for {}...", video.id);
             }
+            yt.prefetch_transcript(&video.id, &videos_dir, &subtitle_langs).await;
             let transcript_result = match downloader::download_video(
                 &yt_dlp_path,
                 &video.id,
@@ -1147,6 +1148,12 @@ async fn cmd_process(
         log::info!("  📥 Descargando video {}...", video.id);
     } else {
         log::info!("  📥 Obteniendo transcripción para {}...", video.id);
+    }
+    if cfg.invidious.is_some() {
+        PlaylistSource::connect(&cfg)
+            .await?
+            .prefetch_transcript(&video.id, &videos_dir, &subtitle_langs)
+            .await;
     }
     let transcript_result = downloader::download_video(
         &yt_dlp_path,
